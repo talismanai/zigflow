@@ -31,6 +31,8 @@ import (
 	"go.temporal.io/sdk/client"
 )
 
+const userNameField = "name"
+
 // TestBatchProcessingE2E runs the batch-processing example over three user IDs.
 // Each iteration fetches a user; the workflow returns the collected batch and a
 // count.
@@ -40,9 +42,9 @@ func TestBatchProcessingE2E(t *testing.T) {
 	temporal := e2etest.StartTemporal(ctx, t)
 
 	mock := e2etest.StartHTTPSMock(t, []string{"jsonplaceholder.typicode.com"}, map[string]any{
-		"/users/1": map[string]any{"name": "Ada"},
-		"/users/2": map[string]any{"name": "Babbage"},
-		"/users/3": map[string]any{"name": "Curie"},
+		"/users/1": map[string]any{userNameField: "Ada"},
+		"/users/2": map[string]any{userNameField: "Babbage"},
+		"/users/3": map[string]any{userNameField: "Curie"},
 	})
 
 	workflowFile, err := filepath.Abs("workflow.yaml")

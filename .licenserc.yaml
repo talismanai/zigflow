@@ -6,6 +6,8 @@ header:
   paths-ignore:
     - "**/dist"
     - "**/tmp"
+    # Profiler measurements are CSV data, which cannot contain licence headers.
+    - "investigations/runtime-fixes-20261109/**/heap.csv"
     - AUTHORS
     - LICENSE
     - "**/.*"

@@ -194,13 +194,7 @@ func buildWorkersByTaskQueue(
 			}
 		}
 
-		taskOpts := &tasks.TaskOpts{
-			Run: &tasks.RunTaskOpts{
-				Namespace:      opts.ContainerRuntimeNamespace,
-				Runtime:        activities.ContainerRuntime(opts.ContainerRuntime),
-				ServiceAccount: opts.ContainerRuntimeServiceAccount,
-			},
-		}
+		taskOpts := newTaskOptions(opts)
 
 		log.Info().
 			Str("task-queue", reg.TaskQueue).
@@ -222,6 +216,16 @@ func buildWorkersByTaskQueue(
 	}
 
 	return workers, nil
+}
+
+func newTaskOptions(opts *runOptions) *tasks.TaskOpts {
+	return &tasks.TaskOpts{
+		Run: &tasks.RunTaskOpts{
+			Namespace:      opts.ContainerRuntimeNamespace,
+			Runtime:        activities.ContainerRuntime(opts.ContainerRuntime),
+			ServiceAccount: opts.ContainerRuntimeServiceAccount,
+		},
+	}
 }
 
 // launchWorkers prepares registrations, builds workers, and starts them.

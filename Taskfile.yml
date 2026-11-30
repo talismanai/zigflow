@@ -3,6 +3,7 @@ version: '3'
 vars:
   EXAMPLES: ./examples
   E2E_COMPOSE: ./tests/e2e/compose.yaml
+  E2E_BINARY: '{{.ROOT_DIR}}/tmp/zigflow-e2e'
   TMP_IMG: ttl.sh/zigflow
   TMP_IMG_TAG: 24h
 
@@ -32,6 +33,8 @@ tasks:
   e2e:
     cmds:
       - go clean -testcache
+      - mkdir -p {{.ROOT_DIR}}/tmp
+      - go build -tags=e2e -o {{.E2E_BINARY}} .
       - task: e2e:central
       - task: e2e:examples
 
@@ -48,7 +51,8 @@ tasks:
         echo "Temporal address: $TEMPORAL_ADDRESS"
         echo "HTTP mock address: $ZIGGY_HTTP_MOCK"
 
-        go test -v -tags=e2e ./tests/e2e/...
+        set -e
+        ZIGFLOW_E2E_BINARY={{.E2E_BINARY}} go test -v -tags=e2e ./tests/e2e/...
 
   # Example-local e2e tests: each example owns its dependencies through
   # Testcontainers, so any examples/<name>/e2e_test.go is picked up automatically
@@ -67,11 +71,8 @@ tasks:
     deps:
       - generate-grpc
     vars:
-      E2E_BINARY: '{{.ROOT_DIR}}/tmp/zigflow-e2e'
       E2E_PARALLEL: '{{.E2E_PARALLEL | default 4}}'
     cmds:
-      - mkdir -p {{.ROOT_DIR}}/tmp
-      - go build -o {{.E2E_BINARY}} .
       - ZIGFLOW_E2E_BINARY={{.E2E_BINARY}} go test -p {{.E2E_PARALLEL}} -v -tags=e2e ./examples/...
 
   generate-grpc:

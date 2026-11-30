@@ -49,6 +49,25 @@ The recommended development environment is a [Dev Container](https://code.visual
 Opening the repository in a Dev Container provides a fully configured
 environment.
 
+For local validation outside the Dev Container, install Go from `go.mod`,
+Node 24.11.0, Python 3 (available as `python`), pre-commit, Task, Buf,
+`protoc-gen-go`, `protoc-gen-go-grpc`, Helm and Docker with Compose. Start
+Docker before running the end-to-end suite, then run:
+
+```sh
+npm ci --prefix scripts
+pre-commit run --all-files
+go test ./...
+go test -race ./...
+task e2e
+```
+
+`task e2e` builds one worker binary with the `e2e` build tag. This test-only
+binary trusts the local HTTPS mock CA from `SSL_CERT_FILE` on macOS as well
+as Linux. Certificate verification remains enabled. Release builds must
+omit this tag. Example dependencies run in local containers and worker
+processes are stopped and reaped at test cleanup.
+
 Before submitting a pull request:
 
 - Ensure the project builds successfully
@@ -141,11 +160,13 @@ first where it matters and keep the project open to everyone.
 All commits must follow the [Conventional
 Commits](https://www.conventionalcommits.org) format:
 
-    <type>[optional scope]: <description>
+```text
+<type>[optional scope]: <description>
 
-    [optional body]
+[optional body]
 
-    [optional footer(s)]
+[optional footer(s)]
+```
 
 Common types include:
 

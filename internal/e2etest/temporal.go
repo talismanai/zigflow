@@ -78,12 +78,13 @@ func StartTemporal(ctx context.Context, t *testing.T) *Temporal {
 		Image:        temporalImage(),
 		ExposedPorts: []string{temporalFrontendPort},
 		Cmd:          []string{"server", "start-dev", "--ip", "0.0.0.0"},
-		// Mirror the readiness check used by the shared compose stack so the
-		// container is only considered ready once the cluster can serve
-		// requests, not merely once the port is open.
-		WaitingFor: wait.ForExec([]string{"temporal", "operator", "cluster", "health"}).
-			WithStartupTimeout(90 * time.Second).
-			WithPollInterval(time.Second),
+		// Require both a healthy cluster and a reachable published port. Docker
+		// can report exec health before its host port mapping is visible.
+		WaitingFor: wait.ForAll(
+			wait.ForExec([]string{"temporal", "operator", "cluster", "health"}).
+				WithStartupTimeout(90*time.Second).WithPollInterval(time.Second),
+			wait.ForListeningPort(temporalFrontendPort).WithStartupTimeout(90*time.Second),
+		),
 	}
 
 	container, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{

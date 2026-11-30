@@ -64,11 +64,11 @@ func TestProfilingProfilesAndShutdown(t *testing.T) {
 	for _, name := range []string{"heap?gc=1", "allocs", "goroutine"} {
 		t.Run(name, func(t *testing.T) {
 			response := profilingRequest(t, client, server, http.MethodGet, name)
-			defer response.Body.Close()
+			defer func() { require.NoError(t, response.Body.Close()) }()
 			require.Equal(t, http.StatusOK, response.StatusCode)
 			reader, err := gzip.NewReader(response.Body)
 			require.NoError(t, err)
-			defer reader.Close()
+			defer func() { require.NoError(t, reader.Close()) }()
 			data, err := io.ReadAll(reader)
 			require.NoError(t, err)
 			require.NotEmpty(t, data, "profile must contain gzipped protobuf data")
