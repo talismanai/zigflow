@@ -29,9 +29,14 @@ import (
 	"github.com/rs/zerolog/log"
 )
 
+type profilingServer struct {
+	*http.Server
+	stopped chan struct{}
+}
+
 // startProfiling binds before starting workers, so invalid configuration fails startup.
 // Linking the heap handler also keeps Go's allocation sampling reachable at startup.
-func startProfiling(ctx context.Context, address string) (*http.Server, error) {
+func startProfiling(ctx context.Context, address string) (*profilingServer, error) {
 	if address == "" {
 		return nil, nil
 	}
@@ -55,13 +60,17 @@ func startProfiling(ctx context.Context, address string) (*http.Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen for pprof: %w", err)
 	}
-	server := &http.Server{
-		Addr:              listener.Addr().String(),
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		IdleTimeout:       30 * time.Second,
+	server := &profilingServer{
+		Server: &http.Server{
+			Addr:              listener.Addr().String(),
+			Handler:           mux,
+			ReadHeaderTimeout: 5 * time.Second,
+			IdleTimeout:       30 * time.Second,
+		},
+		stopped: make(chan struct{}),
 	}
 	go func() {
+		defer close(server.stopped)
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Error().Err(err).Msg("Profiling server failed")
 		}
@@ -71,7 +80,7 @@ func startProfiling(ctx context.Context, address string) (*http.Server, error) {
 	return server, nil
 }
 
-func stopProfiling(server *http.Server) {
+func stopProfiling(server *profilingServer) {
 	if server == nil {
 		return
 	}
@@ -83,4 +92,8 @@ func stopProfiling(server *http.Server) {
 			log.Warn().Err(err).Msg("Closing profiling server failed")
 		}
 	}
+	// Shutdown may run before Serve registers its listener. In that case Serve
+	// observes the shutdown flag and closes the listener itself. Wait for that
+	// close before returning, including when workflow registration fails early.
+	<-server.stopped
 }
