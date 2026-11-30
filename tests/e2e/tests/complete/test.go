@@ -28,6 +28,7 @@ import (
 	"github.com/mrsimonemms/golang-helpers/temporal"
 	zlog "github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"github.com/zigflow/zigflow/tests/e2e/utils"
 	"go.temporal.io/sdk/client"
 )
@@ -66,7 +67,7 @@ var testCase = utils.TestCase{
 		c, err := temporal.NewConnectionWithEnvvars(
 			temporal.WithZerolog(&zlog.Logger),
 		)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 		defer c.Close()
 
 		workflowOptions := client.StartWorkflowOptions{
@@ -74,36 +75,28 @@ var testCase = utils.TestCase{
 		}
 
 		startTime := time.Now()
-		wCtx := context.Background()
+		wCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
 
 		we, err := c.ExecuteWorkflow(wCtx, workflowOptions, test.Workflow.Document.Name, test.Input)
-		assert.NoError(t, err)
+		require.NoError(t, err)
 
 		// Check the query has returned data correctly
-		queryHasRun := false
-		go func() {
-			for i := range 2 {
-				res, err := c.QueryWorkflow(wCtx, we.GetID(), "", "state")
-				assert.NoError(t, err)
+		// Queries do not need a goroutine: the workflow progresses on the worker.
+		for i := range 2 {
+			res, err := c.QueryWorkflow(wCtx, we.GetID(), "", "state")
+			require.NoError(t, err)
 
-				type q struct {
-					Progress int `json:"progress"`
-				}
-				var state q
-
-				assert.NoError(t, res.Get(&state))
-
-				if i == 0 {
-					assert.Equal(t, q{Progress: 0}, state)
-				} else {
-					assert.Equal(t, q{Progress: 100}, state)
-				}
-
-				time.Sleep(time.Second * 2)
+			type q struct {
+				Progress int `json:"progress"`
 			}
-
-			queryHasRun = true
-		}()
+			var state q
+			require.NoError(t, res.Get(&state))
+			assert.Equal(t, q{Progress: i * 100}, state)
+			if i == 0 {
+				time.Sleep(2 * time.Second)
+			}
+		}
 
 		var result rObj
 		assert.NoError(t, we.Get(wCtx, &result))
@@ -118,9 +111,6 @@ var testCase = utils.TestCase{
 
 		// Check it's taken at least 5 seconds
 		assert.GreaterOrEqual(t, time.Since(startTime), 5*time.Second, "Ensure the 5 second wait has happened")
-
-		// Check the async tests have run
-		assert.True(t, queryHasRun, "The query tests haven't run")
 	},
 }
 

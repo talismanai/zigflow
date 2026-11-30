@@ -20,20 +20,18 @@ package e2e
 
 import (
 	"bytes"
-	"fmt"
+	"context"
 	"log"
-	"net"
 	"os"
 	"os/exec"
 	"path"
-	"strings"
-	"syscall"
 	"testing"
 	"time"
 
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zigflow/zigflow/internal/e2etest"
 	"github.com/zigflow/zigflow/pkg/zigflow"
 	"github.com/zigflow/zigflow/tests/e2e/utils"
 
@@ -45,20 +43,6 @@ type harness struct {
 }
 
 var h *harness
-
-func getFreePort() (port int, err error) {
-	var a *net.TCPAddr
-	if a, err = net.ResolveTCPAddr("tcp", "localhost:0"); err == nil {
-		var l *net.TCPListener
-		if l, err = net.ListenTCP("tcp", a); err == nil {
-			defer func() {
-				err = l.Close()
-			}()
-			return l.Addr().(*net.TCPAddr).Port, nil
-		}
-	}
-	return port, err
-}
 
 func setup() (*harness, error) {
 	cases := make([]utils.TestCase, 0)
@@ -120,51 +104,16 @@ func TestE2E(t *testing.T) {
 		t.Fatal("harness is nil - setup not run")
 	}
 
-	cwd, err := os.Getwd()
-	assert.NoError(t, err, "working directory")
-
 	for _, test := range h.Cases {
 		t.Run(test.Name, func(t *testing.T) {
 			t.Parallel()
 
-			ctx := t.Context()
-
-			healthPort, err := getFreePort()
-			assert.NoError(t, err, "health port")
-
-			metricsPort, err := getFreePort()
-			assert.NoError(t, err, "metrics port")
-
-			args := []string{
-				"run",
-				".",
-				"run",
-				"--file", test.WorkflowPath,
+			files := append([]string{test.WorkflowPath}, test.ExtraFiles...)
+			address := os.Getenv("TEMPORAL_ADDRESS")
+			if address == "" {
+				address = "127.0.0.1:7233"
 			}
-			for _, f := range test.ExtraFiles {
-				args = append(args, "--file", f)
-			}
-			args = append(
-				args,
-				"--health-listen-address", fmt.Sprintf("localhost:%d", healthPort),
-				"--metrics-listen-address", fmt.Sprintf("localhost:%d", metricsPort),
-			)
-
-			// Start the Zigflow binary with the loaded workflow
-			go (func() {
-				//nolint
-				cmd := exec.CommandContext(ctx, "go", args...)
-				cmd.Env = os.Environ()
-				cmd.Dir = path.Join(cwd, "..", "..")
-				cmd.SysProcAttr = &syscall.SysProcAttr{
-					Setpgid: true,
-				}
-				assert.NoError(t, cmd.Start())
-
-				t.Cleanup(func() {
-					syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-				})
-			})()
+			e2etest.StartWorker(t.Context(), t, address, files...)
 
 			test.Test(t, &test)
 		})
@@ -176,49 +125,22 @@ func TestE2E(t *testing.T) {
 // workflow name on the same task queue. This must be caught at startup, before
 // any worker is started.
 func TestE2EMultiFileDuplicateRejected(t *testing.T) {
-	cwd, err := os.Getwd()
-	require.NoError(t, err)
-
-	fixtureDir := path.Join(cwd, "tests", "multi-file-duplicate")
-
-	healthPort, err := getFreePort()
-	require.NoError(t, err)
-
-	metricsPort, err := getFreePort()
-	require.NoError(t, err)
-
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
 	var stderr bytes.Buffer
-	cmd := exec.Command(
-		"go", //nolint
-		"run", ".",
-		"run",
-		"--file", path.Join(fixtureDir, "workflow-a.yaml"),
-		"--file", path.Join(fixtureDir, "workflow-b.yaml"),
-		"--health-listen-address", fmt.Sprintf("localhost:%d", healthPort),
-		"--metrics-listen-address", fmt.Sprintf("localhost:%d", metricsPort),
+	cmd := exec.CommandContext(
+		ctx, "go", "run", ".", "run",
+		"--file", "tests/e2e/tests/multi-file-duplicate/workflow-a.yaml",
+		"--file", "tests/e2e/tests/multi-file-duplicate/workflow-b.yaml",
+		"--health-listen-address", "127.0.0.1:0",
+		"--metrics-listen-address", "127.0.0.1:0",
 	)
-	cmd.Env = os.Environ()
-	cmd.Dir = path.Join(cwd, "..", "..")
+	cmd.Dir = "../.."
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = time.Second
 
-	// The process must exit on its own - give it enough time to compile and
-	// run startup validation, but not so long that a hanging process blocks CI.
-	done := make(chan error, 1)
-	require.NoError(t, cmd.Start())
-	go func() { done <- cmd.Wait() }()
-
-	select {
-	case runErr := <-done:
-		assert.Error(t, runErr, "expected Zigflow to exit with a non-zero status")
-		output := stderr.String()
-		assert.True(
-			t,
-			strings.Contains(output, "Duplicate workflow name") ||
-				strings.Contains(output, "duplicate"),
-			"expected duplicate-name error in stderr, got: %s", output,
-		)
-	case <-time.After(2 * time.Minute):
-		_ = cmd.Process.Kill()
-		t.Fatal("Zigflow did not exit within the timeout - duplicate detection may not be working")
-	}
+	err := cmd.Run()
+	require.NoError(t, ctx.Err(), "duplicate detection must exit before the timeout")
+	assert.Error(t, err, "expected Zigflow to exit with a non-zero status")
+	assert.Contains(t, stderr.String(), "Duplicate workflow name on the same task queue")
 }

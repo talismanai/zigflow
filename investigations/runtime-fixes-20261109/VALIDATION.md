@@ -10,8 +10,10 @@ build, not to this memory-only PR. Per-PR checks are recorded in the PR body.
 
 - `go test ./...` (with local socket access and `TMPDIR=/private/tmp`).
 - `go vet ./...`.
-- Configured `golangci-lint` with `--build-tags=profile --new-from-rev=v0.14.2 ./...`: zero issues.
-- `go test -race ./cmd/run ./pkg/zigflow/tasks -run 'TestSchedule|TestForgetWorker' -count=1`.
+- Configured `golangci-lint` with
+  `--build-tags=profile --new-from-rev=v0.14.2 ./...`: zero issues.
+- Race tests of `./cmd/run ./pkg/zigflow/tasks` matching
+  `TestSchedule|TestForgetWorker`, with `-count=1`.
 - Central integration suite: `go test -parallel 2 -count=1 -tags=e2e ./tests/e2e/...`,
   against a dedicated local Compose project `zigflow-talisman-e2e`.
 - Real SDK RPC regression and baseline reproduction.

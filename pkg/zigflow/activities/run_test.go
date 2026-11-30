@@ -24,6 +24,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"github.com/serverlessworkflow/sdk-go/v3/model"
@@ -270,7 +271,12 @@ func TestRunExecCommandRespectsWorkingDirectory(t *testing.T) {
 	require.NoError(t, err)
 	var output string
 	require.NoError(t, val.Get(&output))
-	assert.Equal(t, dir, output)
+	// Shells resolve symlinks such as /var -> /private/var on macOS.
+	want, err := filepath.EvalSymlinks(dir)
+	require.NoError(t, err)
+	got, err := filepath.EvalSymlinks(output)
+	require.NoError(t, err)
+	assert.Equal(t, want, got)
 }
 
 // TestCallScriptActivityExternalSource covers the external-script fetch path:

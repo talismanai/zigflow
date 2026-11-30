@@ -76,7 +76,7 @@ func workerCommand(t *testing.T) (program string, args []string) {
 	}
 
 	t.Logf("%s not set; falling back to \"go run\" (slower)", BinaryEnvVar)
-	return "go", []string{"run", zigflowModule, runSubcommand}
+	return "go", []string{"run", "-tags=e2e", zigflowModule, runSubcommand}
 }
 
 // StartWorker runs the Zigflow worker as a subprocess against the given
