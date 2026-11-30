@@ -22,6 +22,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -90,7 +91,7 @@ func TestProfilingProfilesAndShutdown(t *testing.T) {
 	require.Error(t, err, "listener must be closed on shutdown")
 }
 
-func profilingRequest(t *testing.T, client *http.Client, server *http.Server, method, name string) *http.Response {
+func profilingRequest(t *testing.T, client *http.Client, server *profilingServer, method, name string) *http.Response {
 	t.Helper()
 	request, err := http.NewRequestWithContext(t.Context(), method, "http://"+server.Addr+"/debug/pprof/"+name, http.NoBody)
 	require.NoError(t, err)
@@ -124,4 +125,20 @@ func TestProfilingClosesAfterRegistrationFailure(t *testing.T) {
 	listener, err = new(net.ListenConfig).Listen(t.Context(), "tcp", address)
 	require.NoError(t, err, "registration failure must release the profiling listener")
 	require.NoError(t, listener.Close())
+}
+
+// Keep the serving goroutine unscheduled until Stop yields. This exercises the
+// early startup-error path where Shutdown runs before Serve tracks the listener.
+func TestProfilingImmediateShutdown(t *testing.T) {
+	previous := runtime.GOMAXPROCS(1)
+	t.Cleanup(func() { runtime.GOMAXPROCS(previous) })
+	for range 50 {
+		server, err := startProfiling(t.Context(), "127.0.0.1:0")
+		require.NoError(t, err)
+		stopProfiling(server)
+		listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", server.Addr)
+		require.NoError(t, err, "Stop must release the listener even before Serve starts")
+		require.NoError(t, listener.Close())
+		stopProfiling(server) // Repeated cleanup must remain safe.
+	}
 }
