@@ -32,8 +32,20 @@ tasks:
   e2e:
     cmds:
       - go clean -testcache
+      - task: e2e:reload
       - task: e2e:central
       - task: e2e:examples
+
+  e2e:reload:
+    desc: Verify catalogue collection, resumption, rollback and shutdown against local Temporal
+    cmds:
+      - defer: docker compose -f {{.E2E_COMPOSE}} down
+      - docker compose -f {{.E2E_COMPOSE}} up -d --wait temporal
+      - |
+        set -e
+        export TEMPORAL_ADDRESS=$(docker compose -f {{.E2E_COMPOSE}} port temporal 7233)
+        go test -race -count=3 -tags=e2e ./cmd/run \
+          -run 'TestCatalogueWorker|TestReplaceWorkersLifecycle|TestWatchShutdownDuringReload|TestReload'
 
   # Central e2e suite: shared dependencies managed by Docker Compose.
   e2e:central:
