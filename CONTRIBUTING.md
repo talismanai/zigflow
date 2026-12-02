@@ -49,6 +49,11 @@ The recommended development environment is a [Dev Container](https://code.visual
 Opening the repository in a Dev Container provides a fully configured
 environment.
 
+Run `task e2e:reload` to verify catalogue collection and suspended workflow
+resumption, rollback and shutdown against a local Temporal container. This
+requires Go and Docker with Compose. It runs the regressions three times with
+the race detector and is also included in `task e2e`.
+
 Before submitting a pull request:
 
 - Ensure the project builds successfully
