@@ -23,11 +23,14 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/pprof"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 	"weak"
@@ -381,4 +384,56 @@ func resumeReloadExecution(t *testing.T, c client.Client, run client.WorkflowRun
 	require.Equal(t, 1, counts[enums.EVENT_TYPE_WORKFLOW_EXECUTION_COMPLETED])
 	require.Zero(t, counts[enums.EVENT_TYPE_WORKFLOW_TASK_FAILED], "replay must remain deterministic")
 	require.Zero(t, counts[enums.EVENT_TYPE_WORKFLOW_EXECUTION_CONTINUED_AS_NEW])
+}
+
+// Exercise the real SDK registry, generated child and activity aliases. A
+// suspended invocation must keep its original target across a compatible edit.
+func TestReloadIncremental(t *testing.T) {
+	c := reloadTestClient(t)
+	defer c.Close()
+	queue := fmt.Sprintf("reload-incremental-%d", time.Now().UnixNano())
+	opts := &runOptions{
+		Watch: true, WatchIncremental: true,
+		DirectoryPath: t.TempDir(), DirectoryGlob: testDirectoryGlob,
+		GracefulShutdownTimeout: time.Second,
+	}
+	writeReloadCatalogue(t, opts.DirectoryPath, queue, 0)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true}`))
+	}))
+	defer server.Close()
+	activityPath := filepath.Join(opts.DirectoryPath, "unused.yaml")
+	data, err := os.ReadFile(activityPath)
+	require.NoError(t, err)
+	local := strings.Replace(string(data), "https://example.invalid/", server.URL, 1)
+	require.NoError(t, os.WriteFile(activityPath, []byte(local), 0o600))
+	current := startReloadTestGeneration(t, c, opts)
+	defer func() { stopWorkers(current.workers) }()
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	start := func(name string) client.WorkflowRun {
+		t.Helper()
+		run, err := c.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: queue}, name, nil, nil)
+		require.NoError(t, err)
+		return run
+	}
+	suspended := start("reload-hold")
+	waitReloadTimer(t, c, suspended.GetID(), suspended.GetRunID())
+	path := filepath.Join(opts.DirectoryPath, "hold.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(minimalWorkflowYAML(queue, "reload-hold")), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(opts.DirectoryPath, "unused.yaml"), []byte("["), 0o600))
+	previous := current
+	current, err = reloadIncremental(c, opts, nil, current)
+	require.NoError(t, err)
+	require.Same(t, previous, current)
+	var result map[string]any
+	require.NoError(t, start("reload-hold").Get(ctx, &result))
+	require.Contains(t, result, "set")
+	require.NoError(t, start("reload-unused").Get(ctx, nil))
+	require.Equal(t, int32(1), calls.Load())
+	resumeReloadExecution(t, c, suspended, "before-edit")
+	resumeReloadLoopExecution(t, c, start("reload-loop"))
 }

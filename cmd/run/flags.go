@@ -184,6 +184,11 @@ func registerRunFlags(cmd *cobra.Command, opts *runOptions) {
 		viper.GetBool("watch"), "Reload workers automatically when workflow files change (for development use)",
 	)
 
+	cmd.Flags().BoolVar(
+		&opts.WatchIncremental, "watch-incremental",
+		viper.GetBool("watch_incremental"), "Compile changed workflow files only and reuse compatible workers (requires --watch)",
+	)
+
 	viper.SetDefault("watch_debounce", 300*time.Millisecond)
 	cmd.Flags().DurationVar(
 		&opts.WatchDebounce, "watch-debounce",

@@ -70,3 +70,27 @@ not been deployed to a shared environment. A production rollout still needs
 representative workload/replay validation and resource/probe settings suitable
 for the full catalog. Fixing the retained-worker map does not make watch mode
 an upstream-recommended production deployment strategy.
+
+## Incremental watch mode
+
+Enable `--watch --watch-incremental` (or set `WATCH_INCREMENTAL=true` with
+`--watch`) on the maintenance image. The default is the existing full reload.
+To roll back, remove the opt-in and restart. Keep validation enabled unless the
+source validates definitions before saving them.
+
+Startup still requires a valid catalogue. The watcher reconciles once after
+attaching, observes directory changes and hashes the bytes it parses. Changed
+files compile in isolation. A rejected edit leaves its previous handlers active.
+A rejected new file is skipped. Correct the YAML and save again. Transient
+reconciliation errors are retried even without another write.
+
+Compatible edits atomically replace a file's handlers on the running worker.
+A change to task queues, names, signatures or registration options starts a
+replacement from cached handlers before retiring the old workers. External
+CloudEvents configuration forces recompilation on every reload. Changing only
+that configuration still requires a workflow file event or a restart.
+
+An invocation already in memory keeps its target. Temporal replay after cache
+eviction uses the current definition, so durable changes must still be replay
+compatible or use a new workflow type. Measure save-to-load time across all
+pods and workflow task failures in staging before promoting the image.

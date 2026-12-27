@@ -38,6 +38,7 @@ type catalogueWorker struct {
 	startAttempted bool
 	stopped        bool
 	slots          []*workflowSlot
+	files          map[string]*fileSlot
 }
 
 type compiledWorkflow struct{ value reflect.Value }
@@ -114,4 +115,8 @@ func (w *catalogueWorker) Stop() {
 		slot.target.Store(nil)
 	}
 	w.slots = nil
+	for _, file := range w.files {
+		file.Store(nil)
+	}
+	w.files = nil
 }
