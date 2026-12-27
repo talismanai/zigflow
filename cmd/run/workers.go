@@ -217,34 +217,41 @@ func buildWorkersByTaskQueue(
 			}
 		}
 
-		taskOpts := &tasks.TaskOpts{
-			Run: &tasks.RunTaskOpts{
-				Namespace:      opts.ContainerRuntimeNamespace,
-				Runtime:        activities.ContainerRuntime(opts.ContainerRuntime),
-				ServiceAccount: opts.ContainerRuntimeServiceAccount,
-			},
-		}
-
-		log.Info().
-			Str("task-queue", reg.TaskQueue).
-			Str("workflow", reg.WorkflowType).
-			Str("file", reg.SourceFile).
-			Msg("Registering workflow")
-
-		if err := newWorkflow(w, reg.Definition, envvars, reg.Events, opts.Telemetry, taskOpts); err != nil {
-			return nil, gh.FatalError{
-				Cause: err,
-				WithParams: func(l *zerolog.Event) *zerolog.Event {
-					return l.
-						Str("workflow", reg.WorkflowType).
-						Str("file", reg.SourceFile)
-				},
-				Msg: "Unable to build workflow from DSL",
-			}
+		if err := compileWorkflow(w, reg, envvars, opts); err != nil {
+			return nil, err
 		}
 	}
 
 	return workers, nil
+}
+
+func compileWorkflow(w worker.Worker, reg *workflowRegistration, envvars map[string]any, opts *runOptions) error {
+	taskOpts := &tasks.TaskOpts{
+		Run: &tasks.RunTaskOpts{
+			Namespace:      opts.ContainerRuntimeNamespace,
+			Runtime:        activities.ContainerRuntime(opts.ContainerRuntime),
+			ServiceAccount: opts.ContainerRuntimeServiceAccount,
+		},
+	}
+
+	log.Info().
+		Str("task-queue", reg.TaskQueue).
+		Str("workflow", reg.WorkflowType).
+		Str("file", reg.SourceFile).
+		Msg("Registering workflow")
+
+	if err := newWorkflow(w, reg.Definition, envvars, reg.Events, opts.Telemetry, taskOpts); err != nil {
+		return gh.FatalError{
+			Cause: err,
+			WithParams: func(l *zerolog.Event) *zerolog.Event {
+				return l.
+					Str("workflow", reg.WorkflowType).
+					Str("file", reg.SourceFile)
+			},
+			Msg: "Unable to build workflow from DSL",
+		}
+	}
+	return nil
 }
 
 // stopWorkers stops each worker and releases its activity registrations.
