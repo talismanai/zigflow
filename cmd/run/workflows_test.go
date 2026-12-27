@@ -17,6 +17,7 @@
 package run
 
 import (
+	"crypto/sha256"
 	"os"
 	"path/filepath"
 	"testing"
@@ -242,4 +243,13 @@ do:
 		assert.NoError(t, err, "legacy fields must be accepted when validate=false")
 		assert.Len(t, regs, 1)
 	})
+}
+
+func TestLoadWorkflowUsesSuppliedSnapshot(t *testing.T) {
+	path := writeTempWorkflow(t, t.TempDir(), "queue", "later")
+	snapshot := []byte(minimalWorkflowYAML("queue", "earlier"))
+	reg, err := loadWorkflow(path, snapshot, "", newTestValidator(t), true)
+	require.NoError(t, err)
+	require.Equal(t, "earlier", reg.WorkflowType)
+	require.Equal(t, sha256.Sum256(snapshot), reg.digest)
 }

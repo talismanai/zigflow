@@ -17,6 +17,8 @@
 package run
 
 import (
+	"crypto/sha256"
+	"os"
 	"path/filepath"
 
 	"github.com/matthewmueller/glob"
@@ -35,6 +37,7 @@ import (
 // which is the Temporal type identifier used during worker registration.
 type workflowRegistration struct {
 	SourceFile   string
+	digest       [sha256.Size]byte
 	Definition   *model.Workflow
 	Events       *cloudevents.Events
 	TaskQueue    string
@@ -143,83 +146,103 @@ func loadWorkflows(
 	registrations := make([]*workflowRegistration, 0, len(files))
 
 	for _, file := range files {
-		if validate {
-			if err := zigflow.ValidateFile(file); err != nil {
-				return nil, gh.FatalError{
-					Cause: err,
-					WithParams: func(l *zerolog.Event) *zerolog.Event {
-						return l.Str("file", file)
-					},
-					Msg: "Schema validation failed",
-				}
-			}
-		}
-
-		def, err := zigflow.LoadFromFile(file)
+		data, err := os.ReadFile(filepath.Clean(file))
 		if err != nil {
+			return nil, gh.FatalError{Cause: err, Msg: "Unable to read workflow file"}
+		}
+		reg, err := loadWorkflow(file, data, cloudEventsConfig, validator, validate)
+		if err != nil {
+			return nil, err
+		}
+		registrations = append(registrations, reg)
+	}
+	return registrations, nil
+}
+
+// Use the same snapshot for validation, compilation and change detection.
+// A concurrent save must never associate a digest with different YAML.
+func loadWorkflow(
+	file string,
+	data []byte,
+	cloudEventsConfig string,
+	validator *utils.Validator,
+	validate bool,
+) (*workflowRegistration, error) {
+	if validate {
+		if err := zigflow.ValidateBytes(data); err != nil {
 			return nil, gh.FatalError{
 				Cause: err,
 				WithParams: func(l *zerolog.Event) *zerolog.Event {
 					return l.Str("file", file)
 				},
-				Msg: "Unable to load workflow file",
+				Msg: "Schema validation failed",
 			}
 		}
-
-		// Defensive check: workflowType and taskQueue are used as Temporal
-		// registration keys and worker-grouping keys respectively. An empty
-		// value would silently produce a broken worker or a duplicate-key
-		// collision, so reject such definitions here regardless of schema
-		// validation.
-		if def.Document.Name == "" {
-			return nil, gh.FatalError{
-				WithParams: func(l *zerolog.Event) *zerolog.Event {
-					return l.Str("file", file)
-				},
-				Msg: "Workflow document.workflowType must not be empty",
-			}
-		}
-		if def.Document.Namespace == "" {
-			return nil, gh.FatalError{
-				WithParams: func(l *zerolog.Event) *zerolog.Event {
-					return l.Str("file", file)
-				},
-				Msg: "Workflow document.taskQueue must not be empty",
-			}
-		}
-
-		if validate {
-			if err := runValidation(validator, def); err != nil {
-				return nil, err
-			}
-		}
-
-		log.Debug().
-			Str("file", file).
-			Str("cloudEventsConfig", cloudEventsConfig).
-			Msg("Registering CloudEvents handler")
-
-		events, err := cloudevents.Load(cloudEventsConfig, validator, def)
-		if err != nil {
-			return nil, gh.FatalError{
-				Cause: err,
-				WithParams: func(l *zerolog.Event) *zerolog.Event {
-					return l.Str("file", file)
-				},
-				Msg: "Error creating CloudEvents handler",
-			}
-		}
-
-		registrations = append(registrations, &workflowRegistration{
-			SourceFile:   file,
-			Definition:   def,
-			Events:       events,
-			TaskQueue:    def.Document.Namespace,
-			WorkflowType: def.Document.Name,
-		})
 	}
 
-	return registrations, nil
+	def, err := zigflow.LoadFromBytes(data)
+	if err != nil {
+		return nil, gh.FatalError{
+			Cause: err,
+			WithParams: func(l *zerolog.Event) *zerolog.Event {
+				return l.Str("file", file)
+			},
+			Msg: "Unable to load workflow file",
+		}
+	}
+
+	// Defensive check: workflowType and taskQueue are used as Temporal
+	// registration keys and worker-grouping keys respectively. An empty
+	// value would silently produce a broken worker or a duplicate-key
+	// collision, so reject such definitions here regardless of schema
+	// validation.
+	if def.Document.Name == "" {
+		return nil, gh.FatalError{
+			WithParams: func(l *zerolog.Event) *zerolog.Event {
+				return l.Str("file", file)
+			},
+			Msg: "Workflow document.workflowType must not be empty",
+		}
+	}
+	if def.Document.Namespace == "" {
+		return nil, gh.FatalError{
+			WithParams: func(l *zerolog.Event) *zerolog.Event {
+				return l.Str("file", file)
+			},
+			Msg: "Workflow document.taskQueue must not be empty",
+		}
+	}
+
+	if validate {
+		if err := runValidation(validator, def); err != nil {
+			return nil, err
+		}
+	}
+
+	log.Debug().
+		Str("file", file).
+		Str("cloudEventsConfig", cloudEventsConfig).
+		Msg("Registering CloudEvents handler")
+
+	events, err := cloudevents.Load(cloudEventsConfig, validator, def)
+	if err != nil {
+		return nil, gh.FatalError{
+			Cause: err,
+			WithParams: func(l *zerolog.Event) *zerolog.Event {
+				return l.Str("file", file)
+			},
+			Msg: "Error creating CloudEvents handler",
+		}
+	}
+
+	return &workflowRegistration{
+		SourceFile:   file,
+		digest:       sha256.Sum256(data),
+		Definition:   def,
+		Events:       events,
+		TaskQueue:    def.Document.Namespace,
+		WorkflowType: def.Document.Name,
+	}, nil
 }
 
 // validateWorkflowConflicts detects registrations that would conflict on the
