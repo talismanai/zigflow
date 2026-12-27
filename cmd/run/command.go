@@ -71,6 +71,7 @@ type runOptions struct {
 	PprofListenAddress                     string
 	Validate                               bool
 	Watch                                  bool
+	WatchIncremental                       bool
 	WatchDebounce                          time.Duration
 
 	temporal *temporal.TemporalOpts
@@ -99,6 +100,10 @@ func runRunCmd(ctx context.Context, opts *runOptions) error {
 				Msg("Recovered from panic")
 		}
 	}()
+
+	if opts.WatchIncremental && !opts.Watch {
+		return fmt.Errorf("--watch-incremental requires --watch")
+	}
 
 	profilingServer, err := startProfiling(ctx, opts.PprofListenAddress)
 	if err != nil {

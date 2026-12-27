@@ -217,7 +217,11 @@ func buildWorkersByTaskQueue(
 			}
 		}
 
-		if err := compileWorkflow(w, reg, envvars, opts); err != nil {
+		if opts.WatchIncremental {
+			if err := installFile(w.(*catalogueWorker), reg, envvars, opts); err != nil {
+				return nil, err
+			}
+		} else if err := compileWorkflow(w, reg, envvars, opts); err != nil {
 			return nil, err
 		}
 	}

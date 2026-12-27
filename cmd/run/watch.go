@@ -62,7 +62,7 @@ func isWatchableEvent(e fsnotify.Event) bool {
 // handleDebounce executes a reload cycle after the debounce timer fires.
 // It logs the changed files, attempts to rebuild workers, swaps them on success,
 // and always refreshes the watcher to recover inodes lost by rename-style saves.
-// It returns the current generation and a fresh (empty) changedFiles map.
+// Pending changes are returned only when incremental mode needs a retry.
 // Failed replacements leave the current generation running.
 func handleDebounce(
 	watcher *fsnotify.Watcher,
@@ -83,17 +83,27 @@ func handleDebounce(
 	sort.Strings(names)
 	log.Warn().Str("files", strings.Join(names, ", ")).Msg("Watch: reloading workers")
 
-	registrations, loadErr := prepareRegistrations(opts)
-	if loadErr == nil {
-		current, loadErr = replaceWorkers(temporalClient, opts, envvars, current, registrations)
+	var loadErr error
+	if opts.WatchIncremental {
+		current, loadErr = reloadIncremental(temporalClient, opts, envvars, current)
+	} else {
+		var registrations []*workflowRegistration
+		registrations, loadErr = prepareRegistrations(opts)
+		if loadErr == nil {
+			current, loadErr = replaceWorkers(temporalClient, opts, envvars, current, registrations)
+		}
 	}
 	if loadErr != nil {
 		log.Error().Err(loadErr).Msg("Watch: reload failed, previous catalogue remains active")
 	} else {
 		log.Info().Int("count", len(current.workers)).Msg("Watch: workers reloaded successfully")
 	}
-	if err := refreshWatcher(watcher, opts); err != nil {
-		log.Error().Err(err).Msg("Watch: failed to refresh file watches")
+	refreshErr := refreshWatcher(watcher, opts)
+	if refreshErr != nil {
+		log.Error().Err(refreshErr).Msg("Watch: failed to refresh file watches")
+	}
+	if opts.WatchIncremental && (loadErr != nil || refreshErr != nil) {
+		return current, changedFiles
 	}
 	return current, make(map[string]struct{})
 }
@@ -119,6 +129,7 @@ func refreshWatcher(w *fsnotify.Watcher, opts *runOptions) error {
 	// Phase 1: add all target files. fsnotify.Add is idempotent for paths that
 	// are already watched, so this also refreshes inodes lost by rename-style
 	// saves. On any failure, return before touching the existing watch list.
+	files = watchPaths(files, opts)
 	target := make(map[string]struct{}, len(files))
 	for _, f := range files {
 		target[f] = struct{}{}
@@ -134,6 +145,47 @@ func refreshWatcher(w *fsnotify.Watcher, opts *runOptions) error {
 		}
 	}
 	return nil
+}
+
+// Observe new files and atomic replacements even before they have file watches.
+// Retain individual watches as some platforms only report writes on the file.
+func watchPaths(files []string, opts *runOptions) []string {
+	if !opts.WatchIncremental {
+		return files
+	}
+	dirs := make(map[string]struct{})
+	if opts.DirectoryPath != "" {
+		dirs[filepath.Clean(opts.DirectoryPath)] = struct{}{}
+	}
+	for _, file := range files {
+		dirs[filepath.Dir(file)] = struct{}{}
+	}
+	for dir := range dirs {
+		files = append(files, dir)
+	}
+	return files
+}
+
+func openWorkflowWatcher(files []string, opts *runOptions) (*fsnotify.Watcher, error) {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		return nil, fmt.Errorf("watch: create watcher: %w", err)
+	}
+	for _, f := range watchPaths(files, opts) {
+		if err := watcher.Add(f); err != nil {
+			_ = watcher.Close()
+			return nil, fmt.Errorf("watch: add %s: %w", f, err)
+		}
+	}
+	return watcher, nil
+}
+
+func noteFileEvent(event fsnotify.Event, opts *runOptions, changed map[string]struct{}, debounce *time.Timer) {
+	if isWatchableEvent(event) || (opts.WatchIncremental && event.Has(fsnotify.Remove)) {
+		changed[event.Name] = struct{}{}
+		log.Debug().Str("file", event.Name).Str("op", event.Op.String()).Msg("Watch: file change detected, debouncing")
+		resetDebounce(debounce, opts.WatchDebounce)
+	}
 }
 
 // runWatchMode watches files for changes and reloads workers on each change.
@@ -152,17 +204,11 @@ func runWatchMode(
 			stopWorkerList(current.workers)
 		}
 	}()
-	watcher, err := fsnotify.NewWatcher()
+	watcher, err := openWorkflowWatcher(files, opts)
 	if err != nil {
-		return fmt.Errorf("watch: create watcher: %w", err)
+		return err
 	}
 	defer func() { _ = watcher.Close() }()
-
-	for _, f := range files {
-		if err := watcher.Add(f); err != nil {
-			return fmt.Errorf("watch: add %s: %w", f, err)
-		}
-	}
 	log.Info().
 		Int("count", len(files)).
 		Dur("debounce", opts.WatchDebounce).
@@ -174,6 +220,11 @@ func runWatchMode(
 	// List of changed files - use map to autodedupe
 	changedFiles := make(map[string]struct{})
 
+	if opts.WatchIncremental {
+		// Reconcile saves between the startup snapshot and attaching watches.
+		changedFiles["startup"] = struct{}{}
+		resetDebounce(debounce, opts.WatchDebounce)
+	}
 	interrupt := worker.InterruptCh()
 	for {
 		if ctx.Err() != nil {
@@ -189,22 +240,23 @@ func runWatchMode(
 			if !ok {
 				return nil
 			}
-			if isWatchableEvent(event) {
-				changedFiles[event.Name] = struct{}{}
-
-				log.Debug().
-					Str("file", event.Name).
-					Str("op", event.Op.String()).
-					Msg("Watch: file change detected, debouncing")
-				resetDebounce(debounce, opts.WatchDebounce)
-			}
+			noteFileEvent(event, opts, changedFiles, debounce)
 		case watchErr, ok := <-watcher.Errors:
 			if !ok {
 				return nil
 			}
 			log.Error().Err(watchErr).Msg("Watch: watcher error")
+			if opts.WatchIncremental {
+				changedFiles["rescan"] = struct{}{}
+				resetDebounce(debounce, opts.WatchDebounce)
+			}
 		case <-debounce.C:
 			current, changedFiles = handleDebounce(watcher, temporalClient, opts, envvars, changedFiles, current)
+			// A conditional poll may never touch this revision again. Retry
+			// transient failures even when no further file events arrive.
+			if len(changedFiles) > 0 {
+				resetDebounce(debounce, max(opts.WatchDebounce, 5*time.Second))
+			}
 		}
 	}
 }

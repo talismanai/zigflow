@@ -37,6 +37,7 @@ import (
 // which is the Temporal type identifier used during worker registration.
 type workflowRegistration struct {
 	SourceFile   string
+	compiled     *recordingWorker
 	digest       [sha256.Size]byte
 	Definition   *model.Workflow
 	Events       *cloudevents.Events
