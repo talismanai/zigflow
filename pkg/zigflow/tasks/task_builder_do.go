@@ -288,6 +288,7 @@ func (t *DoTaskBuilder) iterateTasks(
 ) error {
 	var nextTargetName *string
 	logger := workflow.GetLogger(ctx)
+	taskCtx := ctx
 
 	for i, task := range tasks {
 		taskID := fmt.Sprintf("%s-%d", task.GetTaskName(), i)
@@ -347,13 +348,16 @@ func (t *DoTaskBuilder) iterateTasks(
 			return err
 		}
 
-		if wCtx, err := metadata.SetActivityOptions(ctx, t.doc, taskBase, task.Name); err != nil {
+		// A task inherits the activity options of the task before it. Carry only
+		// the options over: nesting the contexts makes every lookup walk one more
+		// level per task.
+		inherited := workflow.WithActivityOptions(ctx, workflow.GetActivityOptions(taskCtx))
+		var err error
+		if taskCtx, err = metadata.SetActivityOptions(inherited, t.doc, taskBase, task.Name); err != nil {
 			return err
-		} else {
-			ctx = wCtx
 		}
 
-		stop, err := t.runTaskAndHandleFlow(ctx, task, taskBase, input, state, &nextTargetName)
+		stop, err := t.runTaskAndHandleFlow(taskCtx, task, taskBase, input, state, &nextTargetName)
 		if err != nil {
 			return err
 		}
