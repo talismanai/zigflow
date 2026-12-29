@@ -14,7 +14,7 @@ require (
 	github.com/go-playground/validator/v10 v10.30.3
 	github.com/google/go-cmp v0.7.0
 	github.com/google/jsonschema-go v0.4.3
-	github.com/itchyny/gojq v0.12.20
+	github.com/itchyny/gojq v0.12.21
 	github.com/matthewmueller/glob v0.1.1
 	github.com/modelcontextprotocol/go-sdk v1.6.1
 	github.com/mrsimonemms/golang-helpers v0.7.5

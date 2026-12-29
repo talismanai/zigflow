@@ -277,6 +277,13 @@ func TestAnalyseExpressionDeterminism_PatternObjectKeys(t *testing.T) {
 	}
 }
 
+func TestAnalyseExpressionDeterminism_FormatStrings(t *testing.T) {
+	// gojq v0.12.21 parses `@base64 "\(expr)"` as a string, so the
+	// interpolated expression is analysed like any other.
+	assert.True(t, IsExpressionDeterministic(`${ @base64 "\($data.id)" }`))
+	assert.False(t, IsExpressionDeterministic(`${ @base64 "\(now)" }`))
+}
+
 func TestAnalyseExpressionDeterminism_ImportsAreRejected(t *testing.T) {
 	// Imports load arbitrary modules at evaluation time; treat them as
 	// non-deterministic.

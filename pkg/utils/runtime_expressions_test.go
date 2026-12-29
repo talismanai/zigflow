@@ -19,6 +19,8 @@ package utils
 import (
 	"fmt"
 	"regexp"
+	"runtime"
+	"strings"
 	"sync"
 	"testing"
 
@@ -271,6 +273,53 @@ func TestEvaluateStringJqFunctions(t *testing.T) {
 	})
 }
 
+// TestEvaluateStringJqVersion pins the outputs that changed between gojq
+// v0.12.19 and v0.12.21. A running workflow recomputes these on replay unless
+// they are in a Set task, so a future gojq upgrade that changes them again needs
+// the same rollout check.
+func TestEvaluateStringJqVersion(t *testing.T) {
+	tests := []struct {
+		name  string
+		expr  string
+		input any
+		want  any
+	}{
+		{"split of empty text", `${ $input | split(",") }`, "", []any{}},
+		{"splits on a separator that can be empty", `${ [$input | splits(",*")] }`, "a,b", []any{"", "a", "", "b", ""}},
+		{"scan with an empty match", `${ [$input | scan("[a-z]*")] }`, "a;b", []any{"a", "", "b", ""}},
+		{"gsub with an empty match", `${ $input | gsub("\\s*"; "-") }`, "x  y", "-x--y-"},
+		{"negative fractional slice", `${ $input[-0.5:] }`, []any{3, 1}, []any{1}},
+		{"gsub on one or more", `${ $input | gsub("\\s+"; " ") }`, "a \n b", "a b"},
+		{"gsub removing an optional match", `${ $input | gsub("\\s*"; "") }`, "a \n b", "ab"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := EvaluateString(tc.expr, nil, newState(tc.input, nil, nil, nil))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestEvaluateStringRegexCostIsLinear guards against a cost per match that grows
+// with the text. Workflow tasks run regular expressions over whole documents, and
+// one that takes over a second is failed and retried forever by Temporal.
+// Allocated bytes are used because they do not depend on the machine's load.
+func TestEvaluateStringRegexCostIsLinear(t *testing.T) {
+	allocated := func(lines int) float64 {
+		state := newState(strings.Repeat("some  text\n", lines), nil, nil, nil)
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := EvaluateString(`${ $input | gsub("\\s+"; " ") }`, nil, state)
+		runtime.ReadMemStats(&after)
+		require.NoError(t, err)
+		return float64(after.TotalAlloc - before.TotalAlloc)
+	}
+
+	assert.Less(t, allocated(4000)/allocated(1000), 6.0, "4x the text must cost about 4x")
+}
+
 // TestCompileExpression proves the validation-time compile helper accepts the
 // same registered variables and functions that runtime evaluation does, and
 // rejects unregistered symbols that would otherwise only fail at execution.
@@ -284,6 +333,7 @@ func TestCompileExpression(t *testing.T) {
 		{name: "state variable", expr: "${ $data.foo }"},
 		{name: "deterministic builtin", expr: "${ .a | length }"},
 		{name: "plain path", expr: "${ .msg }"},
+		{name: "value argument called as a filter", expr: "${ def f($x): x; f(1) }", wantErr: true},
 		{name: "unregistered symbol", expr: "${ definitely_not_registered }", wantErr: true},
 		{name: "parse error", expr: "${ @@@ }", wantErr: true},
 	}
