@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 
 	ceSDK "github.com/cloudevents/sdk-go/v2"
 	"github.com/rs/zerolog/log"
@@ -210,7 +211,9 @@ func (t *DoTaskBuilder) workflowExecutor(tasks []workflowFunc) TemporalWorkflowF
 		if state == nil {
 			logger.Debug("Creating new state instance")
 			state = utils.NewState().AddWorkflowInfo(ctx)
-			state.Env = t.opts.Envvars
+			// Expressions read the state in place, and jq's del writes to the maps
+			// it reads. Concurrent workflows must not share this one.
+			state.Env = maps.Clone(t.opts.Envvars)
 			state.Input = input
 
 			// Validate input for the whole document
