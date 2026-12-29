@@ -211,8 +211,8 @@ func (t *DoTaskBuilder) workflowExecutor(tasks []workflowFunc) TemporalWorkflowF
 		if state == nil {
 			logger.Debug("Creating new state instance")
 			state = utils.NewState().AddWorkflowInfo(ctx)
-			// Expressions read the state in place, and jq's del writes to the maps
-			// it reads. Concurrent workflows must not share this one.
+			// Expressions read the state in place, and del in gojq before v0.12.21
+			// writes to the maps it reads. Concurrent workflows must not share this one.
 			state.Env = maps.Clone(t.opts.Envvars)
 			state.Input = input
 

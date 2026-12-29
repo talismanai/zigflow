@@ -124,7 +124,7 @@ func TestDoTaskBuilderWorkflowsDoNotShareEnv(t *testing.T) {
 	const key, value = "REGION", "eu"
 	envvars := map[string]any{key: value}
 	builder := &DoTaskBuilder{
-		builder: builder[*model.DoTask]{doc: testWorkflow, eventEmitter: testEvents, name: "test-workflow", task: &model.DoTask{}},
+		builder: builder[*model.DoTask]{doc: testWorkflow, eventEmitter: testEvents, name: testWorkflow.Document.Name, task: &model.DoTask{}},
 		opts:    DoTaskOpts{Envvars: envvars},
 	}
 
