@@ -1032,6 +1032,8 @@ func funcIndex2(_, v, x any) any {
 			return &expectedStartEndError{x}
 		}
 		return funcSlice(nil, v, end, start)
+	case *textRange:
+		return x.text
 	default:
 		switch v.(type) {
 		case []any:
@@ -2010,7 +2012,9 @@ func funcMatch(v, re, fs, testing any, cache *sync.Map) any {
 	}
 	xs := r.FindAllStringSubmatchIndex(s, n)
 	res, names := make([]any, len(xs)), r.SubexpNames()
+	var prev, offset int // count characters from the previous match
 	for i, x := range xs {
+		offset, prev = offset+len([]rune(s[prev:x[0]])), x[0]
 		captures := make([]any, (len(x)-2)/2)
 		for j := 1; j < len(x)/2; j++ {
 			var name any
@@ -2028,14 +2032,14 @@ func funcMatch(v, re, fs, testing any, cache *sync.Map) any {
 			}
 			captures[j-1] = map[string]any{
 				"name":   name,
-				"offset": len([]rune(s[:x[j*2]])),
-				"length": len([]rune(s[:x[j*2+1]])) - len([]rune(s[:x[j*2]])),
+				"offset": offset + len([]rune(s[x[0]:x[j*2]])),
+				"length": len([]rune(s[x[j*2]:x[j*2+1]])),
 				"string": s[x[j*2]:x[j*2+1]],
 			}
 		}
 		res[i] = map[string]any{
-			"offset":   len([]rune(s[:x[0]])),
-			"length":   len([]rune(s[:x[1]])) - len([]rune(s[:x[0]])),
+			"offset":   offset,
+			"length":   len([]rune(s[x[0]:x[1]])),
 			"string":   s[x[0]:x[1]],
 			"captures": captures,
 		}

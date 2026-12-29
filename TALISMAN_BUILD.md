@@ -11,8 +11,10 @@ fixes are reviewed in separate PRs targeting `codex/v0.14.2-maintenance`:
 The maintenance branch starts at upstream v0.14.2
 (`ee1f3865feb631fed905863aa51807de8c949710`). It does not include later engine
 releases, DSL naming changes, or the Procedures duplicate-subworkflow
-mitigation. `go.mod` and `go.sum` remain at v0.14.2. The fork default branch
-`main` follows newer upstream code and is not the source for this build.
+mitigation. `go.mod` and `go.sum` remain at v0.14.2, except that gojq v0.12.19 is
+built from a [patched copy](third_party/gojq/PATCH.md) with the same outputs and
+faster regular expressions. The fork default branch `main` follows newer upstream
+code and is not the source for this build.
 
 Review and merge the two fix PRs and this build PR into the maintenance branch
 before building the combined candidate. Merging this recipe alone does not

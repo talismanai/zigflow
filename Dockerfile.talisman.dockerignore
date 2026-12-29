@@ -6,6 +6,8 @@
 !cmd/**
 !pkg/
 !pkg/**
+!third_party/
+!third_party/**
 !docs/
 !docs/*.go
 !docs/docs/

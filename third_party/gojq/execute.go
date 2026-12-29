@@ -196,7 +196,11 @@ loop:
 							err = &invalidPathError{x}
 							break loop
 						}
-						env.paths.push(pathValue{path: args[1], value: w})
+						p := args[1]
+						if r, ok := p.(*textRange); ok {
+							p = r.path()
+						}
+						env.paths.push(pathValue{path: p, value: w})
 					case "_slice":
 						if x = args[0]; !env.pathIntact(x) {
 							err = &invalidPathError{x}
@@ -206,6 +210,9 @@ loop:
 							path:  map[string]any{"start": args[2], "end": args[1]},
 							value: w,
 						})
+					case "_sub_outputs", "_sub_text":
+						err = &invalidPathError{x.(*substitution).state()}
+						break loop
 					case "getpath":
 						if !env.pathIntact(x) {
 							err = &invalidPathError{x}

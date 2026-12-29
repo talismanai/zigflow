@@ -1009,6 +1009,9 @@ func (c *compiler) compileFunc(e *Func) error {
 			return c.compileCall(e.Name, e.Args)
 		}
 	}
+	if fn, ok := linearFuncs[e.Name]; ok && c.scopes[0] == c.builtinScope {
+		return c.compileCallInternal([3]any{fn.callback, len(e.Args), e.Name}, e.Args, true, -1)
+	}
 	if fn, ok := c.customFuncs[e.Name]; ok && fn.accept(len(e.Args)) {
 		if err := c.compileCallInternal(
 			[3]any{fn.callback, len(e.Args), e.Name},

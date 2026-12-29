@@ -19,8 +19,10 @@ package utils
 import (
 	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/serverlessworkflow/sdk-go/v3/model"
 	"github.com/stretchr/testify/assert"
@@ -269,6 +271,54 @@ func TestEvaluateStringJqFunctions(t *testing.T) {
 
 		assert.NotEqual(t, result1, result2)
 	})
+}
+
+// TestEvaluateStringRegexOutputs pins outputs that newer gojq versions change. A
+// running workflow evaluates these again on replay unless they are in a Set
+// task, so they must not change without a check of the published definitions.
+func TestEvaluateStringRegexOutputs(t *testing.T) {
+	tests := []struct {
+		name  string
+		expr  string
+		input string
+		want  any
+	}{
+		{"split of empty text", `${ $input | split(",") }`, "", []any{""}},
+		{"splits on a separator that can be empty", `${ [$input | splits(",*")] }`, "a,b", []any{"", "a", "b", ""}},
+		{"scan with an empty match", `${ [$input | scan("[a-z]*")] }`, "a;b", []any{"a", "b"}},
+		{"gsub with an empty match", `${ $input | gsub("\\s*"; "-") }`, "x  y", "-x-y-"},
+		{"gsub on one or more", `${ $input | gsub("\\s+"; " ") }`, "ã \n b", "ã b"},
+		{"gsub with several values", `${ [$input | gsub("a"; "x", "y")] }`, "aba", []any{"xbx", "yby"}},
+		{"gsub with no value", `${ $input | gsub("a"; empty) }`, "aba", "aba"},
+		{"last unmatched group wins", `${ $input | sub("(?<x>a)|(?<x>b)"; "\(.x)") }`, "a", "null"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := EvaluateString(tc.expr, nil, newState(tc.input, nil, nil, nil))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestEvaluateStringRegexIsLinear guards against a cost per match that grows
+// with the text. Temporal fails a workflow task that runs for over a second and
+// retries it forever. At this size each expression took several seconds.
+func TestEvaluateStringRegexIsLinear(t *testing.T) {
+	state := newState(strings.Repeat("some  text\n", 25_000), nil, nil, nil)
+	for _, expr := range []string{
+		`${ $input | gsub("\\s+"; " ") | length }`,
+		`${ [$input | splits("\\s+")] | length }`,
+		`${ [$input | scan("\\s+")] | length }`,
+	} {
+		t.Run(expr, func(t *testing.T) {
+			start := time.Now()
+			_, err := EvaluateString(expr, nil, state)
+			require.NoError(t, err)
+			assert.Less(t, time.Since(start), time.Second)
+		})
+	}
 }
 
 // TestCompileExpression proves the validation-time compile helper accepts the

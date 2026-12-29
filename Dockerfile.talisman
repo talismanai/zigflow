@@ -20,6 +20,7 @@ ARG GIT_COMMIT=unknown
 ARG VERSION=0.14.2-talisman.1
 WORKDIR /src
 COPY go.mod go.sum ./
+COPY third_party ./third_party
 RUN --mount=type=cache,target=/go/pkg/mod go mod download
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \

@@ -154,17 +154,16 @@ def scan($re; $flags):
     [.captures[].string]
   end;
 def splits($re; $flags):
-  .[foreach (match($re; $flags + "g"), null) as {$offset, $length}
-      (null; {start: .next, end: $offset, next: $offset + $length})];
+  .[_ranges(_match($re; $flags + "g"; false))[]];
 def splits($re): splits($re; null);
 def split($re; $flags): [splits($re; $flags)];
 def sub($re; str): sub($re; str; null);
 def sub($re; str; $flags):
   reduce match($re; $flags) as {$offset, $length, $captures}
-    ({s: ., r: []};
+    (_sub;
       reduce ($captures | _captures | str) as $s
-        (.i = 0; .r[.i] += .s[.next:$offset] + $s | .i += 1) |
-      .next = $offset + $length) | .r[] + .s[.next:] // .s;
+        (_sub_match($offset; $length); _sub_add($s))) |
+  _sub_outputs[] // _sub_text;
 def gsub($re; str): sub($re; str; "g");
 def gsub($re; str; $flags): sub($re; str; $flags + "g");
 
