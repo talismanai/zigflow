@@ -120,6 +120,26 @@ func TestDoTaskBuilderWorkflowExecutor(t *testing.T) {
 	}
 }
 
+func TestDoTaskBuilderWorkflowsDoNotShareEnv(t *testing.T) {
+	const key, value = "REGION", "eu"
+	envvars := map[string]any{key: value}
+	builder := &DoTaskBuilder{
+		builder: builder[*model.DoTask]{doc: testWorkflow, eventEmitter: testEvents, name: testWorkflow.Document.Name, task: &model.DoTask{}},
+		opts:    DoTaskOpts{Envvars: envvars},
+	}
+
+	var capturedState *utils.State
+	wf := builder.workflowExecutor(newOutputWorkflowFuncs(&[]string{}, &capturedState))
+
+	var s testsuite.WorkflowTestSuite
+	env := s.NewTestWorkflowEnvironment()
+	env.ExecuteWorkflow(func(ctx workflow.Context) (any, error) { return wf(ctx, nil, nil) })
+	assert.NoError(t, env.GetWorkflowError())
+
+	capturedState.Env[key] = "changed"
+	assert.Equal(t, map[string]any{key: value}, envvars)
+}
+
 func TestDoTaskBuilderIterateTasksFlowControl(t *testing.T) {
 	t.Helper()
 

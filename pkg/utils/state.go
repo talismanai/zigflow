@@ -158,16 +158,15 @@ func (s *State) Clone() *State {
 	return s1
 }
 
-// Returns the state as a map.
+// GetAsMap returns the state by runtime expression variable name. The values
+// are the state's own, not copies, so callers must not change them.
 func (s *State) GetAsMap() map[string]any {
-	s1 := s.Clone()
-
 	return map[string]any{
-		"$context": s1.Context,
-		"$data":    s1.Data,
-		"$env":     s1.Env,
-		"$input":   s1.Input,
-		"$output":  s1.Output,
+		"$context": s.Context,
+		"$data":    s.Data,
+		"$env":     s.Env,
+		"$input":   s.Input,
+		"$output":  s.Output,
 	}
 }
 

@@ -275,7 +275,9 @@ func evaluateJQExpression(expression string, ctx any, state *State) (any, error)
 		return nil, fmt.Errorf("jq evaluation error: %w", errVal)
 	}
 
-	return v, nil
+	// The result can be part of the state. Copy it, so that changing one later
+	// cannot change the other.
+	return swUtil.DeepCloneValue(v), nil
 }
 
 func CheckIfStatement(ifStatement *model.RuntimeExpression, state *State) (bool, error) {
