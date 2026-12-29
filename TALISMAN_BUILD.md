@@ -11,14 +11,52 @@ fixes are reviewed in separate PRs targeting `codex/v0.14.2-maintenance`:
 The maintenance branch starts at upstream v0.14.2
 (`ee1f3865feb631fed905863aa51807de8c949710`). It does not include later engine
 releases, DSL naming changes, or the Procedures duplicate-subworkflow
-mitigation. `go.mod` and `go.sum` remain at v0.14.2. The fork default branch
-`main` follows newer upstream code and is not the source for this build.
+mitigation. `go.mod` and `go.sum` remain at v0.14.2 except for
+[gojq](#gojq-version). The fork default branch `main` follows newer upstream code
+and is not the source for this build.
 
 Review and merge the two fix PRs and this build PR into the maintenance branch
 before building the combined candidate. Merging this recipe alone does not
 apply either fix. Every PR can be reviewed independently; no direct main update
 or history rewrite is required. Moving to newer upstream code is a separate
 upgrade that needs its own compatibility review.
+
+## gojq version
+
+This branch uses gojq v0.12.21. Upstream v0.14.2 pins v0.12.19, where `gsub`,
+`sub`, `splits`, `scan` and `match` cost time proportional to the square of the
+text. On long documents one expression passed Temporal's one second deadlock
+limit, so the workflow task failed and was retried forever.
+
+The [gojq changelog](https://github.com/itchyny/gojq/blob/v0.12.21/CHANGELOG.md)
+lists every change. These are the ones a workflow is most likely to meet:
+
+| Expression | v0.12.19 | v0.12.21 |
+| :--- | :--- | :--- |
+| `"" \| split(",")` | `[""]` | `[]` |
+| `"a;b" \| [scan("[a-z]*")]` | `["a","b"]` | `["a","","b",""]` |
+| `"a,b" \| [splits(",*")]` | `["","a","b",""]` | `["","a","","b",""]` |
+| `"x  y" \| gsub("\\s*"; "-")` | `"-x-y-"` | `"-x--y-"` |
+| `[3,1] \| .[-0.5:]` | `[3,1]` | `[1]` |
+| `def f($x): x; f(1)` in a Set task | `1` | rejected: use `$x` |
+| `@base64 "\(now)"` outside a Set task | accepted | rejected: non-deterministic |
+
+A Set task records its result, so replay keeps the old value. Every other
+expression (`if`, `switch`, `for.in`, `while`, `output.as`, `export.as` and
+arguments) is evaluated again on replay. If its result decides which tasks run,
+a workflow that started on v0.12.19 fails with a non-determinism error on
+v0.12.21.
+
+Check the published definitions before a rollout, from a directory that holds
+them:
+
+```sh
+# Must print nothing. One rejected definition stops the whole worker from starting.
+for f in *.yaml; do zigflow validate "$f" >/dev/null 2>&1 || echo "rejected: $f"; done
+# Review each hit outside a Set task: can the text be empty, or can the pattern
+# match empty text, and does the result decide which tasks run?
+grep -nE 'split\(|(splits|scan|match|capture|sub)\((\$|"[^"]*([*?|]|\{0))|\[-[0-9]*\.' *.yaml
+```
 
 ## Build locally
 
