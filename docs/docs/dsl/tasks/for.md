@@ -91,6 +91,10 @@ do:
 **Each iteration runs as a child workflow.** A loop over a large collection
 creates many child workflow executions. Temporal's history limits apply.
 
+**Object keys are iterated in sorted order.** This keeps the order the same when
+the workflow is replayed. Runs that iterated an object before this version keep
+the random order they started with.
+
 **The `while` condition is evaluated after each iteration.** It cannot prevent
 the first iteration from running.
 

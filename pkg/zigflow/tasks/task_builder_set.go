@@ -51,14 +51,23 @@ type SetTaskBuilder struct {
 }
 
 func (t *SetTaskBuilder) Build() (TemporalWorkflowFunc, error) {
+	// With one expression there is no order to keep, so no version marker either.
+	ordered := t.task.Set != nil && countExpressions(t.task.Set.AsStringOrMap()) > 1
+
 	return func(ctx workflow.Context, input any, state *utils.State) (any, error) {
 		logger := workflow.GetLogger(ctx)
 
+		keys := utils.SortedKeys
+		if ordered {
+			keys = mapKeys(ctx)
+		}
+
 		logger.Debug("Traversing set data")
-		result, err := utils.TraverseAndEvaluateObj(
+		result, err := utils.TraverseAndEvaluateObjInOrder(
 			t.task.Set,
 			nil,
 			state,
+			keys,
 			func(fn func() (any, error)) (any, error) {
 				logger.Debug("Setting set data as a side effect")
 				return t.sideEffectWrapper(ctx, fn)

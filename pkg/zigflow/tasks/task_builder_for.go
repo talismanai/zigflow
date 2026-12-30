@@ -271,8 +271,8 @@ func (t *ForTaskBuilder) iterate(ctx workflow.Context, workingState *utils.State
 	case map[string]any:
 		logger.Debug("Iterating data as object", "task", t.GetTaskName())
 		output := map[string]any{}
-		for key, value := range v {
-			res, err := t.iterator(ctx, key, value, workingState)
+		for _, key := range mapKeys(ctx)(v) {
+			res, err := t.iterator(ctx, key, v[key], workingState)
 			if done, endRes, endErr := t.classifyIterationOutcome(res, err); done {
 				if endErr != nil {
 					return endRes, endErr
