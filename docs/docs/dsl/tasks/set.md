@@ -119,6 +119,12 @@ Non-Determinism Errors on replay.** See the warning at the top of this page.
 **`set` data persists for the lifetime of the workflow.** A later `set` task
 with the same key overwrites the value; all other keys remain.
 
+**Runs started before the version that sorts keys can still mix up values.** A
+`set` task records one value per expression. Earlier versions recorded them in
+random order, so after a worker restart a value could end up under another key.
+New runs with more than one expression in a `set` task record the
+`zigflow.sorted-map-keys` version marker and are not affected.
+
 ## Related pages
 
 - [Concepts: data and expressions](/docs/concepts/data-and-expressions):

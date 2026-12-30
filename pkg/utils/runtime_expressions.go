@@ -18,6 +18,8 @@ package utils
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -38,6 +40,16 @@ const (
 )
 
 type ExpressionWrapperFunc func(func() (any, error)) (any, error)
+
+// KeysFunc returns the keys of a map in the order to visit them.
+type KeysFunc func(map[string]any) []string
+
+// SortedKeys returns the same order every time, which replay needs when a visit
+// records a command.
+func SortedKeys(m map[string]any) []string { return slices.Sorted(maps.Keys(m)) }
+
+// RandomKeys returns Go's random map order.
+func RandomKeys(m map[string]any) []string { return slices.Collect(maps.Keys(m)) }
 
 // jqFunc describes a function exposed to Zigflow runtime expressions. The
 // Deterministic flag is the source of truth for replay-safety classification;
@@ -123,6 +135,17 @@ func TraverseAndEvaluateObj(
 	state *State,
 	evaluationWrapper ...ExpressionWrapperFunc,
 ) (any, error) {
+	return TraverseAndEvaluateObjInOrder(runtimeExpr, ctx, state, SortedKeys, evaluationWrapper...)
+}
+
+// TraverseAndEvaluateObjInOrder is TraverseAndEvaluateObj with a chosen key order.
+func TraverseAndEvaluateObjInOrder(
+	runtimeExpr *model.ObjectOrRuntimeExpr,
+	ctx any,
+	state *State,
+	keys KeysFunc,
+	evaluationWrapper ...ExpressionWrapperFunc,
+) (any, error) {
 	if runtimeExpr == nil {
 		return nil, nil
 	}
@@ -142,15 +165,15 @@ func TraverseAndEvaluateObj(
 	// export/output definitions at once.
 	//
 	// Clone the value first so each evaluation works on an isolated copy.
-	return traverseAndEvaluate(swUtil.DeepCloneValue(runtimeExpr.AsStringOrMap()), ctx, state, wrapperFn)
+	return traverseAndEvaluate(swUtil.DeepCloneValue(runtimeExpr.AsStringOrMap()), ctx, state, keys, wrapperFn)
 }
 
-func traverseAndEvaluate(node, ctx any, state *State, evaluationWrapper ExpressionWrapperFunc) (any, error) {
+func traverseAndEvaluate(node, ctx any, state *State, keys KeysFunc, evaluationWrapper ExpressionWrapperFunc) (any, error) {
 	switch v := node.(type) {
 	case map[string]any:
 		// Traverse a object
-		for key, value := range v {
-			evaluatedValue, err := traverseAndEvaluate(value, ctx, state, evaluationWrapper)
+		for _, key := range keys(v) {
+			evaluatedValue, err := traverseAndEvaluate(v[key], ctx, state, keys, evaluationWrapper)
 			if err != nil {
 				return nil, err
 			}
@@ -163,7 +186,7 @@ func traverseAndEvaluate(node, ctx any, state *State, evaluationWrapper Expressi
 		// to avoid mutating the original, which may be shared across workflow executions.
 		clone := make(map[string]string, len(v))
 		for key, value := range v {
-			evaluatedValue, err := traverseAndEvaluate(value, ctx, state, evaluationWrapper)
+			evaluatedValue, err := traverseAndEvaluate(value, ctx, state, keys, evaluationWrapper)
 			if err != nil {
 				return nil, err
 			}
@@ -176,10 +199,10 @@ func traverseAndEvaluate(node, ctx any, state *State, evaluationWrapper Expressi
 		return clone, nil
 	case []any:
 		// Traverse an array
-		return traverseSlice(v, ctx, state, evaluationWrapper)
+		return traverseSlice(v, ctx, state, keys, evaluationWrapper)
 	case []string:
 		// Traverse an array
-		return traverseSlice(toAnySlice(v), ctx, state, evaluationWrapper)
+		return traverseSlice(toAnySlice(v), ctx, state, keys, evaluationWrapper)
 	case string:
 		if evaluationWrapper != nil {
 			return EvaluateString(v, ctx, state, evaluationWrapper)
@@ -191,9 +214,9 @@ func traverseAndEvaluate(node, ctx any, state *State, evaluationWrapper Expressi
 	}
 }
 
-func traverseSlice(v []any, ctx any, state *State, evaluationWrapper ExpressionWrapperFunc) ([]any, error) {
+func traverseSlice(v []any, ctx any, state *State, keys KeysFunc, evaluationWrapper ExpressionWrapperFunc) ([]any, error) {
 	for i, value := range v {
-		evaluatedValue, err := traverseAndEvaluate(value, ctx, state, evaluationWrapper)
+		evaluatedValue, err := traverseAndEvaluate(value, ctx, state, keys, evaluationWrapper)
 		if err != nil {
 			return nil, err
 		}
