@@ -18,6 +18,7 @@ package utils
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"sync"
@@ -304,19 +305,30 @@ func TestEvaluateStringRegexOutputs(t *testing.T) {
 
 // TestEvaluateStringRegexIsLinear guards against a cost per match that grows
 // with the text. Temporal fails a workflow task that runs for over a second and
-// retries it forever. At this size each expression took several seconds.
+// retries it forever. 8 times the text should take about 8 times as long. It took
+// about 64 times as long when each match walked the text from the start.
 func TestEvaluateStringRegexIsLinear(t *testing.T) {
-	state := newState(strings.Repeat("some  text\n", 25_000), nil, nil, nil)
+	const attempts, limit = 5, 20.0
 	for _, expr := range []string{
 		`${ $input | gsub("\\s+"; " ") | length }`,
 		`${ [$input | splits("\\s+")] | length }`,
 		`${ [$input | scan("\\s+")] | length }`,
 	} {
 		t.Run(expr, func(t *testing.T) {
-			start := time.Now()
-			_, err := EvaluateString(expr, nil, state)
-			require.NoError(t, err)
-			assert.Less(t, time.Since(start), time.Second)
+			elapsed := func(lines int) float64 {
+				state := newState(strings.Repeat("some  text\n", lines), nil, nil, nil)
+				start := time.Now()
+				_, err := EvaluateString(expr, nil, state)
+				require.NoError(t, err)
+				return float64(time.Since(start))
+			}
+
+			// One attempt under the limit is enough, so a busy machine cannot fail the test.
+			growth := math.Inf(1)
+			for i := 0; i < attempts && growth >= limit; i++ {
+				growth = min(growth, elapsed(8000)/elapsed(1000))
+			}
+			assert.Less(t, growth, limit)
 		})
 	}
 }
