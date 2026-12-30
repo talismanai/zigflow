@@ -18,9 +18,12 @@ package utils
 
 import (
 	"fmt"
+	"math"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/serverlessworkflow/sdk-go/v3/model"
 	"github.com/stretchr/testify/assert"
@@ -269,6 +272,65 @@ func TestEvaluateStringJqFunctions(t *testing.T) {
 
 		assert.NotEqual(t, result1, result2)
 	})
+}
+
+// TestEvaluateStringRegexOutputs pins outputs that newer gojq versions change. A
+// running workflow evaluates these again on replay unless they are in a Set
+// task, so they must not change without a check of the published definitions.
+func TestEvaluateStringRegexOutputs(t *testing.T) {
+	tests := []struct {
+		name  string
+		expr  string
+		input string
+		want  any
+	}{
+		{"split of empty text", `${ $input | split(",") }`, "", []any{""}},
+		{"splits on a separator that can be empty", `${ [$input | splits(",*")] }`, "a,b", []any{"", "a", "b", ""}},
+		{"scan with an empty match", `${ [$input | scan("[a-z]*")] }`, "a;b", []any{"a", "b"}},
+		{"gsub with an empty match", `${ $input | gsub("\\s*"; "-") }`, "x  y", "-x-y-"},
+		{"gsub on one or more", `${ $input | gsub("\\s+"; " ") }`, "ã \n b", "ã b"},
+		{"gsub with several values", `${ [$input | gsub("a"; "x", "y")] }`, "aba", []any{"xbx", "yby"}},
+		{"gsub with no value", `${ $input | gsub("a"; empty) }`, "aba", "aba"},
+		{"last unmatched group wins", `${ $input | sub("(?<x>a)|(?<x>b)"; "\(.x)") }`, "a", "null"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := EvaluateString(tc.expr, nil, newState(tc.input, nil, nil, nil))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// TestEvaluateStringRegexIsLinear guards against a cost per match that grows
+// with the text. Temporal fails a workflow task that runs for over a second and
+// retries it forever. 8 times the text should take about 8 times as long. It took
+// about 64 times as long when each match walked the text from the start.
+func TestEvaluateStringRegexIsLinear(t *testing.T) {
+	const attempts, limit = 5, 20.0
+	for _, expr := range []string{
+		`${ $input | gsub("\\s+"; " ") | length }`,
+		`${ [$input | splits("\\s+")] | length }`,
+		`${ [$input | scan("\\s+")] | length }`,
+	} {
+		t.Run(expr, func(t *testing.T) {
+			elapsed := func(lines int) float64 {
+				state := newState(strings.Repeat("some  text\n", lines), nil, nil, nil)
+				start := time.Now()
+				_, err := EvaluateString(expr, nil, state)
+				require.NoError(t, err)
+				return float64(time.Since(start))
+			}
+
+			// One attempt under the limit is enough, so a busy machine cannot fail the test.
+			growth := math.Inf(1)
+			for i := 0; i < attempts && growth >= limit; i++ {
+				growth = min(growth, elapsed(8000)/elapsed(1000))
+			}
+			assert.Less(t, growth, limit)
+		})
+	}
 }
 
 // TestCompileExpression proves the validation-time compile helper accepts the

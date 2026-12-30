@@ -217,3 +217,6 @@ require (
 	sigs.k8s.io/randfill v1.0.0 // indirect
 	sigs.k8s.io/structured-merge-diff/v6 v6.4.0 // indirect
 )
+
+// Linear regular expressions with v0.12.19 outputs. See third_party/gojq/PATCH.md.
+replace github.com/itchyny/gojq => ./third_party/gojq

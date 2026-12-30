@@ -93,4 +93,4 @@ repos:
         entry: bash -c 'go run . schema --output yaml > docs/static/schema.yaml'
         language: system
         pass_filenames: false
-exclude: charts/.*/README.md
+exclude: charts/.*/README.md|^third_party/

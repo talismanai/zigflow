@@ -31,6 +31,7 @@ RUN curl -fsSL https://deb.nodesource.com/setup_lts.x | bash - \
 USER 1000
 WORKDIR /go/app
 COPY --chown=1000:1000 go.mod go.sum ./
+COPY --chown=1000:1000 third_party ./third_party
 RUN go mod download
 COPY --chown=1000:1000 . .
 RUN go generate ./... \
